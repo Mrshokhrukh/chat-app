@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import Message from './Message';
 import SearchModal from './SearchModal';
+import MediaPicker from './MediaPicker';
 
 const QUICK_EMOJIS = ['😀', '😂', '❤️', '👍', '🔥', '🎉', '👏', '😍'];
+const BACKEND = import.meta.env.VITE_BACKEND_URL || 'http://localhost:3001';
 
 const SendIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
@@ -17,15 +19,18 @@ export default function ChatArea({
 }) {
   const [text, setText]           = useState('');
   const [showEmoji, setShowEmoji] = useState(false);
+  const [showMedia, setMedia]     = useState(false);
   const [showSearch, setSearch]   = useState(false);
   const [replyTo, setReplyTo]     = useState(null);
   const [showFab, setFab]         = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [atUsers, setAtUsers]     = useState([]);
 
   const bottomRef  = useRef(null);
   const inputRef   = useRef(null);
   const timerRef   = useRef(null);
   const scrollRef  = useRef(null);
+  const fileRef    = useRef(null);
 
   const isRoom   = activeChat.startsWith('room:');
   const chatName = isRoom ? activeChat.slice(5) : activeChat.slice(3);
@@ -51,12 +56,49 @@ export default function ChatArea({
   useEffect(() => {
     setText('');
     setShowEmoji(false);
+    setMedia(false);
     setReplyTo(null);
     setFab(false);
     clearTimeout(timerRef.current);
     inputRef.current?.focus();
     setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'instant' }), 50);
   }, [activeChat]);
+
+  // Clipboard paste → upload image
+  useEffect(() => {
+    const handler = async (e) => {
+      const items = Array.from(e.clipboardData?.items ?? []);
+      const imgItem = items.find(it => it.type.startsWith('image'));
+      if (!imgItem) return;
+      e.preventDefault();
+      const file = imgItem.getAsFile();
+      if (file) await uploadFile(file);
+    };
+    window.addEventListener('paste', handler);
+    return () => window.removeEventListener('paste', handler);
+  }, [activeChat]);
+
+  const uploadFile = async (file) => {
+    if (file.size > 10 * 1024 * 1024) { alert('Fayl hajmi 10MB dan oshmasin'); return; }
+    setUploading(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const res  = await fetch(`${BACKEND}/api/upload`, { method: 'POST', body: fd });
+      const data = await res.json();
+      if (data.url) {
+        onSend('', replyTo, { url: data.url, type: data.type, name: data.name });
+        setReplyTo(null);
+      }
+    } catch (err) { console.error('Upload xato:', err); }
+    setUploading(false);
+  };
+
+  const handleFileSelect = async (e) => {
+    const file = e.target.files?.[0];
+    if (file) await uploadFile(file);
+    e.target.value = '';
+  };
 
   const handleChange = (e) => {
     const val = e.target.value;
@@ -73,7 +115,7 @@ export default function ChatArea({
   const handleSubmit = (e) => {
     e?.preventDefault();
     if (!text.trim()) return;
-    onSend(text.trim(), replyTo);
+    onSend(text.trim(), replyTo, null);
     setText('');
     setReplyTo(null);
     setAtUsers([]);
@@ -265,18 +307,18 @@ export default function ChatArea({
         borderTop: replyTo ? 'none' : '1px solid var(--border-color)',
         flexShrink: 0,
       }}>
-        <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
+        <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 8, alignItems: 'flex-end' }}>
 
           {/* Emoji toggle */}
-          <div style={{ position: 'relative' }}>
+          <div style={{ position: 'relative', flexShrink: 0 }}>
             <button
               type="button"
-              onClick={e => { e.stopPropagation(); setShowEmoji(s => !s); }}
+              onClick={e => { e.stopPropagation(); setShowEmoji(s => !s); setMedia(false); }}
               style={{
-                width: 38, height: 38, borderRadius: '50%', border: 'none',
+                width: 36, height: 36, borderRadius: '50%', border: 'none',
                 background: showEmoji ? '#e8f0fe' : 'var(--bg-chat)',
-                cursor: 'pointer', fontSize: 20, display: 'flex', alignItems: 'center', justifyContent: 'center',
-                flexShrink: 0, transition: 'background 0.15s',
+                cursor: 'pointer', fontSize: 19, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                transition: 'background 0.15s',
               }}
             >
               😊
@@ -308,6 +350,54 @@ export default function ChatArea({
             )}
           </div>
 
+          {/* Sticker / GIF picker */}
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            <button
+              type="button"
+              onClick={e => { e.stopPropagation(); setMedia(s => !s); setShowEmoji(false); }}
+              title="Sticker / GIF"
+              style={{
+                width: 36, height: 36, borderRadius: '50%', border: 'none',
+                background: showMedia ? '#e8f0fe' : 'var(--bg-chat)',
+                cursor: 'pointer', fontSize: 19, display: 'flex', alignItems: 'center', justifyContent: 'center',
+                transition: 'background 0.15s',
+              }}
+            >
+              🎭
+            </button>
+
+            {showMedia && (
+              <MediaPicker
+                onSticker={(s) => { onSend(s, replyTo, { url: null, type: 'sticker', name: s }); setReplyTo(null); }}
+                onGif={(url) => { onSend('', replyTo, { url, type: 'gif', name: 'GIF' }); setReplyTo(null); }}
+                onClose={() => setMedia(false)}
+              />
+            )}
+          </div>
+
+          {/* File upload (image / video) */}
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*,video/*,.gif"
+            onChange={handleFileSelect}
+            style={{ display: 'none' }}
+          />
+          <button
+            type="button"
+            onClick={() => fileRef.current?.click()}
+            title="Rasm / Video yuklash"
+            disabled={uploading}
+            style={{
+              width: 36, height: 36, borderRadius: '50%', border: 'none',
+              background: 'var(--bg-chat)', cursor: uploading ? 'wait' : 'pointer',
+              fontSize: 19, display: 'flex', alignItems: 'center', justifyContent: 'center',
+              flexShrink: 0, transition: 'background 0.15s', opacity: uploading ? 0.5 : 1,
+            }}
+          >
+            {uploading ? '⏳' : '📎'}
+          </button>
+
           {/* Text input */}
           <input
             ref={inputRef}
@@ -315,7 +405,8 @@ export default function ChatArea({
             value={text}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
-            placeholder={isRoom ? `#${chatName} ga yozing...` : `${chatName} ga yozing...`}
+            placeholder={uploading ? 'Yuklanmoqda...' : isRoom ? `#${chatName} ga yozing...` : `${chatName} ga yozing...`}
+            disabled={uploading}
             style={{
               flex: 1, padding: '10px 16px', borderRadius: 22,
               border: '1.5px solid var(--border-color)', fontSize: 14, outline: 'none',
@@ -327,11 +418,11 @@ export default function ChatArea({
           {/* Send button */}
           <button
             type="submit"
-            disabled={!text.trim()}
+            disabled={!text.trim() || uploading}
             style={{
               width: 42, height: 42, borderRadius: '50%', border: 'none', flexShrink: 0,
-              background: text.trim() ? '#0084ff' : 'var(--border-color)',
-              color: '#fff', cursor: text.trim() ? 'pointer' : 'default',
+              background: text.trim() && !uploading ? '#0084ff' : 'var(--border-color)',
+              color: '#fff', cursor: text.trim() && !uploading ? 'pointer' : 'default',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               transition: 'background 0.2s, transform 0.1s',
               transform: text.trim() ? 'scale(1)' : 'scale(0.95)',

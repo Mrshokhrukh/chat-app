@@ -284,9 +284,13 @@ export default function App() {
     setAuthError('');
   };
 
-  const handleSend = (text, replyTo) => {
+  const handleSend = (text, replyTo, attachment) => {
     if (activeChat.startsWith('room:')) {
-      socket.emit('message', { room: activeChat.slice(5), text, replyTo: replyTo ?? null });
+      socket.emit('message', {
+        room: activeChat.slice(5), text,
+        replyTo: replyTo ?? null,
+        attachment: attachment ?? null,
+      });
     } else {
       socket.emit('private_message', { to: activeChat.slice(3), text });
     }

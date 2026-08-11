@@ -110,9 +110,44 @@ function ImagePreview({ url }) {
       src={url}
       alt=""
       onError={() => setOk(false)}
-      style={{ display: 'block', marginTop: 6, borderRadius: 8, maxWidth: '100%', maxHeight: 240, objectFit: 'cover', cursor: 'pointer' }}
+      style={{ display: 'block', marginTop: 6, borderRadius: 10, maxWidth: '100%', maxHeight: 280, objectFit: 'cover', cursor: 'pointer' }}
       onClick={() => window.open(url, '_blank')}
     />
+  );
+}
+
+function Attachment({ attachment }) {
+  if (!attachment) return null;
+  const { type, url, name } = attachment;
+
+  if (type === 'sticker') {
+    return <span style={{ fontSize: 48, lineHeight: 1.2, display: 'block' }}>{name}</span>;
+  }
+  if (type === 'image' || type === 'gif') {
+    return (
+      <div style={{ marginTop: 4 }}>
+        <img
+          src={url}
+          alt={name ?? ''}
+          style={{ display: 'block', borderRadius: 10, maxWidth: '100%', maxHeight: 280, objectFit: 'cover', cursor: 'pointer' }}
+          onClick={() => window.open(url, '_blank')}
+        />
+      </div>
+    );
+  }
+  if (type === 'video') {
+    return (
+      <video
+        src={url}
+        controls
+        style={{ display: 'block', marginTop: 4, borderRadius: 10, maxWidth: '100%', maxHeight: 280 }}
+      />
+    );
+  }
+  return (
+    <a href={url} target="_blank" rel="noreferrer" style={{ display: 'flex', alignItems: 'center', gap: 6, marginTop: 6, fontSize: 13, color: '#0084ff' }}>
+      📎 {name}
+    </a>
   );
 }
 
@@ -145,10 +180,13 @@ export default function Message({ msg, isMine, username, grouped, showReactions,
     );
   }
 
-  const name     = msg.username ?? msg.from;
-  const color    = msg.color ?? msg.fromColor ?? '#999';
-  const hasRxns  = msg.reactions && Object.keys(msg.reactions).length > 0;
-  const imageUrl = IMAGE_RE.exec(msg.text)?.[0];
+  const name       = msg.username ?? msg.from;
+  const color      = msg.color ?? msg.fromColor ?? '#999';
+  const hasRxns    = msg.reactions && Object.keys(msg.reactions).length > 0;
+  const imageUrl   = IMAGE_RE.exec(msg.text)?.[0];
+  const attachment = msg.attachment ?? null;
+  const isSticker  = attachment?.type === 'sticker';
+  const mediaOnly  = attachment && !msg.text?.trim();
 
   const radius = grouped
     ? '18px'
@@ -187,36 +225,42 @@ export default function Message({ msg, isMine, username, grouped, showReactions,
           </span>
         )}
 
-        {/* Bubble */}
-        <div style={{
-          background: isMine ? 'var(--bg-bubble-mine)' : 'var(--bg-bubble-other)',
-          color: isMine ? 'var(--text-bubble-mine)' : 'var(--text-bubble-other)',
-          padding: '10px 14px', borderRadius: radius, fontSize: 14,
-          lineHeight: 1.55, wordBreak: 'break-word',
-          boxShadow: isMine ? '0 2px 8px rgba(0,132,255,0.25)' : '0 1px 3px rgba(0,0,0,0.08)',
-          border: isMine ? 'none' : '1px solid var(--border-color)',
-          position: 'relative',
-        }}>
-          {msg.replyTo && <ReplyPreview replyTo={msg.replyTo} />}
+        {/* Sticker: render without bubble */}
+        {isSticker ? (
+          <Attachment attachment={attachment} />
+        ) : (
+          /* Bubble */
+          <div style={{
+            background: isMine ? 'var(--bg-bubble-mine)' : 'var(--bg-bubble-other)',
+            color: isMine ? 'var(--text-bubble-mine)' : 'var(--text-bubble-other)',
+            padding: mediaOnly ? '6px' : '10px 14px', borderRadius: radius, fontSize: 14,
+            lineHeight: 1.55, wordBreak: 'break-word',
+            boxShadow: isMine ? '0 2px 8px rgba(0,132,255,0.25)' : '0 1px 3px rgba(0,0,0,0.08)',
+            border: isMine ? 'none' : '1px solid var(--border-color)',
+            position: 'relative',
+          }}>
+            {msg.replyTo && <ReplyPreview replyTo={msg.replyTo} />}
 
-          {editMode ? (
-            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-              <input
-                ref={editRef}
-                value={editText}
-                onChange={e => setEditText(e.target.value)}
-                onKeyDown={e => { if (e.key === 'Enter') submitEdit(); if (e.key === 'Escape') setEditMode(false); }}
-                style={{ flex: 1, background: 'rgba(255,255,255,0.2)', border: 'none', borderBottom: '1px solid rgba(255,255,255,0.5)', color: 'inherit', fontSize: 14, outline: 'none', padding: '2px 4px' }}
-              />
-              <button onClick={submitEdit} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: 13, opacity: 0.9 }}>✓</button>
-              <button onClick={() => setEditMode(false)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: 13, opacity: 0.7 }}>✕</button>
-            </div>
-          ) : (
-            msg.text
-          )}
+            {editMode ? (
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                <input
+                  ref={editRef}
+                  value={editText}
+                  onChange={e => setEditText(e.target.value)}
+                  onKeyDown={e => { if (e.key === 'Enter') submitEdit(); if (e.key === 'Escape') setEditMode(false); }}
+                  style={{ flex: 1, background: 'rgba(255,255,255,0.2)', border: 'none', borderBottom: '1px solid rgba(255,255,255,0.5)', color: 'inherit', fontSize: 14, outline: 'none', padding: '2px 4px' }}
+                />
+                <button onClick={submitEdit} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: 13, opacity: 0.9 }}>✓</button>
+                <button onClick={() => setEditMode(false)} style={{ background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', fontSize: 13, opacity: 0.7 }}>✕</button>
+              </div>
+            ) : (
+              msg.text && <span>{msg.text}</span>
+            )}
 
-          {imageUrl && !editMode && <ImagePreview url={imageUrl} />}
-        </div>
+            {imageUrl && !editMode && !attachment && <ImagePreview url={imageUrl} />}
+            {attachment && !isSticker && <Attachment attachment={attachment} />}
+          </div>
+        )}
 
         {/* Time + edited label */}
         <div style={{ display: 'flex', gap: 6, alignItems: 'center', marginTop: 4, paddingLeft: isMine ? 0 : 2, paddingRight: isMine ? 2 : 0 }}>
