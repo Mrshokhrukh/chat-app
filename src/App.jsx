@@ -124,6 +124,7 @@ export default function App() {
   const [darkMode, setDarkMode]     = useState(() => localStorage.getItem('chat_dark') === '1');
   const [status, setStatus]         = useState('online');
   const [sidebarOpen, setSidebar]   = useState(false);
+  const [scrollToMsgId, setScrollMsg] = useState(null);
 
   const activeChatRef = useRef('room:general');
   const usernameRef   = useRef('');
@@ -309,6 +310,11 @@ export default function App() {
     socket.emit('delete_message', { msgId, room });
   };
 
+  const handleJumpToMsg = (room, msgId) => {
+    switchChat(`room:${room}`);
+    setScrollMsg(msgId ?? null);
+  };
+
   const handleSetStatus = (s) => {
     setStatus(s);
     socket.emit('set_status', s);
@@ -371,6 +377,9 @@ export default function App() {
         onTypingStart={handleTypingStart}
         onTypingStop={handleTypingStop}
         onOpenSidebar={() => setSidebar(true)}
+        onJumpToMsg={handleJumpToMsg}
+        scrollToMsgId={scrollToMsgId}
+        onClearScrollTarget={() => setScrollMsg(null)}
       />
     </div>
   );

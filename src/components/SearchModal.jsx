@@ -81,7 +81,7 @@ export default function SearchModal({ onClose, onJumpRoom }) {
           {results.map(msg => (
             <div
               key={msg.id}
-              onClick={() => { onJumpRoom(msg.room); onClose(); }}
+              onClick={() => { onJumpRoom(msg.room, msg.id); onClose(); }}
               style={{ padding: '12px 20px', borderBottom: '1px solid var(--border-color)', cursor: 'pointer', transition: 'background 0.1s' }}
               onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-chat)'}
               onMouseLeave={e => e.currentTarget.style.background = 'none'}
