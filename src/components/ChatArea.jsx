@@ -5,6 +5,28 @@ import MediaPicker from './MediaPicker';
 
 const QUICK_EMOJIS = ['😀', '😂', '❤️', '👍', '🔥', '🎉', '👏', '😍'];
 
+// Compress image via canvas — reduces large photos to ~200-500 KB base64
+function compressToBase64(file, maxDim = 1280, quality = 0.82) {
+  return new Promise((resolve, reject) => {
+    const objUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      URL.revokeObjectURL(objUrl);
+      let { width, height } = img;
+      if (width > maxDim || height > maxDim) {
+        if (width > height) { height = Math.round(height * maxDim / width);  width = maxDim; }
+        else                { width  = Math.round(width  * maxDim / height); height = maxDim; }
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = width; canvas.height = height;
+      canvas.getContext('2d').drawImage(img, 0, 0, width, height);
+      resolve(canvas.toDataURL('image/jpeg', quality));
+    };
+    img.onerror = reject;
+    img.src = objUrl;
+  });
+}
+
 const SendIcon = () => (
   <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor">
     <path d="M2.01 21L23 12 2.01 3 2 10l15 2-15 2z" />
@@ -23,13 +45,15 @@ export default function ChatArea({
   const [showSearch, setSearch]   = useState(false);
   const [replyTo, setReplyTo]     = useState(null);
   const [showFab, setFab]         = useState(false);
-  const [uploading, setUploading] = useState(false);
+  // pending image: { previewUrl (objectURL), dataUrl (base64 or null while compressing), name, type }
+  const [pendingImg, setPendingImg] = useState(null);
 
-  const bottomRef = useRef(null);
-  const inputRef  = useRef(null);
-  const timerRef  = useRef(null);
-  const scrollRef = useRef(null);
-  const fileRef   = useRef(null);
+  const bottomRef     = useRef(null);
+  const inputRef      = useRef(null);
+  const timerRef      = useRef(null);
+  const scrollRef     = useRef(null);
+  const fileRef       = useRef(null);
+  const compressingRef = useRef(false);
 
   const isRoom   = activeChat.startsWith('room:');
   const chatName = isRoom ? activeChat.slice(5) : activeChat.slice(3);
@@ -78,8 +102,10 @@ export default function ChatArea({
     setFab(el.scrollHeight - el.scrollTop - el.clientHeight > 140);
   };
 
-  // Reset on chat switch
+  // Reset on chat switch — also release any pending image preview
   useEffect(() => {
+    if (pendingImg?.previewUrl) URL.revokeObjectURL(pendingImg.previewUrl);
+    setPendingImg(null);
     setText('');
     setShowEmoji(false);
     setMedia(false);
@@ -88,9 +114,9 @@ export default function ChatArea({
     clearTimeout(timerRef.current);
     inputRef.current?.focus();
     setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'instant' }), 60);
-  }, [activeChat]);
+  }, [activeChat]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Clipboard paste → base64 image
+  // Clipboard paste → image preview
   useEffect(() => {
     const handler = (e) => {
       const items = Array.from(e.clipboardData?.items ?? []);
@@ -98,34 +124,37 @@ export default function ChatArea({
       if (!imgItem) return;
       e.preventDefault();
       const file = imgItem.getAsFile();
-      if (file) sendImageFile(file);
+      if (file) queueImagePreview(file);
     };
     window.addEventListener('paste', handler);
     return () => window.removeEventListener('paste', handler);
-  }, [activeChat, replyTo]);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Convert image file to base64 and send via socket (no server needed)
-  const sendImageFile = (file) => {
-    if (file.size > 3 * 1024 * 1024) {
-      alert('Rasm 3MB dan oshmasin');
-      return;
-    }
-    setUploading(true);
-    const reader = new FileReader();
-    reader.onload = (e) => {
-      const dataUrl = e.target.result;
-      const type = file.type.startsWith('video') ? 'video' : 'image';
-      onSend('', replyTo, { url: dataUrl, type, name: file.name });
-      setReplyTo(null);
-      setUploading(false);
-    };
-    reader.onerror = () => setUploading(false);
-    reader.readAsDataURL(file);
+  // Stage an image for preview + background compression
+  const queueImagePreview = async (file) => {
+    if (file.size > 20 * 1024 * 1024) { alert('Rasm 20MB dan katta'); return; }
+    const previewUrl = URL.createObjectURL(file);
+    const type = file.type.startsWith('video') ? 'video' : 'image';
+    // Show preview immediately
+    setPendingImg({ previewUrl, dataUrl: null, name: file.name, type });
+    compressingRef.current = true;
+    try {
+      const dataUrl = type === 'image'
+        ? await compressToBase64(file)
+        : await new Promise((res, rej) => { const r = new FileReader(); r.onload = e => res(e.target.result); r.onerror = rej; r.readAsDataURL(file); });
+      setPendingImg(prev => prev ? { ...prev, dataUrl } : null);
+    } catch { setPendingImg(null); URL.revokeObjectURL(previewUrl); }
+    compressingRef.current = false;
+  };
+
+  const cancelPendingImg = () => {
+    if (pendingImg?.previewUrl) URL.revokeObjectURL(pendingImg.previewUrl);
+    setPendingImg(null);
   };
 
   const handleFileSelect = (e) => {
     const file = e.target.files?.[0];
-    if (file) sendImageFile(file);
+    if (file) queueImagePreview(file);
     e.target.value = '';
   };
 
@@ -138,6 +167,20 @@ export default function ChatArea({
 
   const handleSubmit = (e) => {
     e?.preventDefault();
+
+    // Send pending image (possibly still compressing)
+    if (pendingImg) {
+      if (!pendingImg.dataUrl) return; // still compressing — wait
+      onSend(text.trim(), replyTo, { url: pendingImg.dataUrl, type: pendingImg.type, name: pendingImg.name });
+      URL.revokeObjectURL(pendingImg.previewUrl);
+      setPendingImg(null);
+      setText('');
+      setReplyTo(null);
+      inputRef.current?.focus();
+      setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
+      return;
+    }
+
     if (!text.trim()) return;
     onSend(text.trim(), replyTo, null);
     setText('');
@@ -286,6 +329,37 @@ export default function ChatArea({
         )}
       </div>
 
+      {/* ── Image preview bar ── */}
+      {pendingImg && (
+        <div style={{ padding: '8px 16px', background: 'var(--bg-input-bar)', borderTop: '1px solid var(--border-color)', display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+          <div style={{ position: 'relative', flexShrink: 0 }}>
+            {pendingImg.type === 'video' ? (
+              <video src={pendingImg.previewUrl} style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8 }} />
+            ) : (
+              <img src={pendingImg.previewUrl} alt="" style={{ width: 64, height: 64, objectFit: 'cover', borderRadius: 8 }} />
+            )}
+            {!pendingImg.dataUrl && (
+              <div style={{ position: 'absolute', inset: 0, background: 'rgba(0,0,0,0.45)', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                <div style={{ display: 'flex', gap: 3 }}>
+                  <span className="typing-dot" style={{ background: '#fff' }} />
+                  <span className="typing-dot" style={{ background: '#fff' }} />
+                  <span className="typing-dot" style={{ background: '#fff' }} />
+                </div>
+              </div>
+            )}
+          </div>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: 13, fontWeight: 600, color: 'var(--text-primary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {pendingImg.name}
+            </div>
+            <div style={{ fontSize: 11, color: 'var(--text-secondary)', marginTop: 2 }}>
+              {pendingImg.dataUrl ? 'Yuborishga tayyor' : 'Siqilmoqda...'}
+            </div>
+          </div>
+          <button onClick={cancelPendingImg} style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-secondary)', flexShrink: 0 }}>✕</button>
+        </div>
+      )}
+
       {/* ── Reply bar ── */}
       {replyTo && (
         <div
@@ -354,10 +428,9 @@ export default function ChatArea({
 
           {/* File upload button */}
           <input ref={fileRef} type="file" accept="image/*,video/*" onChange={handleFileSelect} style={{ display: 'none' }} />
-          <button type="button" onClick={() => fileRef.current?.click()} title="Rasm / Video"
-            disabled={uploading}
-            style={{ width: 36, height: 36, borderRadius: '50%', border: 'none', background: 'var(--bg-chat)', cursor: uploading ? 'wait' : 'pointer', fontSize: 19, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, opacity: uploading ? 0.5 : 1 }}>
-            {uploading ? '⏳' : '📎'}
+          <button type="button" onClick={() => fileRef.current?.click()} title="Rasm / Video (Ctrl+V paste ham ishlaydi)"
+            style={{ width: 36, height: 36, borderRadius: '50%', border: 'none', background: pendingImg ? '#e8f0fe' : 'var(--bg-chat)', cursor: 'pointer', fontSize: 19, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+            📎
           </button>
 
           {/* Text input */}
@@ -367,16 +440,20 @@ export default function ChatArea({
             value={text}
             onChange={handleChange}
             onKeyDown={handleKeyDown}
-            placeholder={uploading ? 'Yuklanmoqda...' : isRoom ? `#${chatName} ga yozing...` : `${chatName} ga yozing...`}
-            disabled={uploading}
+            placeholder={pendingImg ? (pendingImg.dataUrl ? 'Izoh qo\'shing (ixtiyoriy)...' : 'Siqilmoqda...') : isRoom ? `#${chatName} ga yozing...` : `${chatName} ga yozing...`}
             style={{ flex: 1, padding: '10px 16px', borderRadius: 22, border: '1.5px solid var(--border-color)', fontSize: 14, outline: 'none', background: 'var(--bg-input)', color: 'var(--text-primary)', transition: 'border-color 0.15s', lineHeight: 1.4 }}
           />
 
-          {/* Send button */}
-          <button type="submit" disabled={!text.trim() || uploading}
-            style={{ width: 42, height: 42, borderRadius: '50%', border: 'none', flexShrink: 0, background: text.trim() && !uploading ? '#0084ff' : 'var(--border-color)', color: '#fff', cursor: text.trim() && !uploading ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.2s, transform 0.1s', transform: text.trim() ? 'scale(1)' : 'scale(0.95)' }}>
-            <SendIcon />
-          </button>
+          {/* Send button — active when text OR ready image */}
+          {(() => {
+            const canSend = (text.trim() || (pendingImg?.dataUrl)) && !compressingRef.current;
+            return (
+              <button type="submit" disabled={!canSend}
+                style={{ width: 42, height: 42, borderRadius: '50%', border: 'none', flexShrink: 0, background: canSend ? '#0084ff' : 'var(--border-color)', color: '#fff', cursor: canSend ? 'pointer' : 'default', display: 'flex', alignItems: 'center', justifyContent: 'center', transition: 'background 0.2s, transform 0.1s', transform: canSend ? 'scale(1)' : 'scale(0.95)' }}>
+                {pendingImg && !pendingImg.dataUrl ? '⏳' : <SendIcon />}
+              </button>
+            );
+          })()}
         </form>
       </div>
 
