@@ -23,10 +23,18 @@ function Badge({ count }) {
   );
 }
 
-export default function Sidebar({ rooms, users, activeChat, unread, username, onSelectRoom, onSelectUser, onCreateRoom, onLogout }) {
-  const [showInput, setShowInput] = useState(false);
-  const [newRoom, setNewRoom]     = useState('');
+const STATUS_COLORS = { online: '#3eba78', away: '#f39c12', busy: '#e74c3c' };
+const STATUS_LABELS = { online: 'Online', away: 'Away', busy: 'Busy' };
+
+export default function Sidebar({
+  rooms, users, activeChat, unread, username, darkMode, onToggleDark,
+  onSelectRoom, onSelectUser, onCreateRoom, onLogout, onSetStatus, currentStatus,
+  className = '',
+}) {
+  const [showInput, setShowInput]   = useState(false);
+  const [newRoom, setNewRoom]       = useState('');
   const [hoveredRow, setHoveredRow] = useState(null);
+  const [showStatus, setShowStatus] = useState(false);
   const inputRef = useRef(null);
 
   const openInput = () => {
@@ -39,16 +47,30 @@ export default function Sidebar({ rooms, users, activeChat, unread, username, on
     if (newRoom.trim()) { onCreateRoom(newRoom.trim()); setNewRoom(''); setShowInput(false); }
   };
 
+  const myUser = users.find(u => u.username === username);
+
   return (
-    <div style={{ width: 250, background: '#1a2332', color: '#c8d1da', display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0 }}>
+    <div className={`app-sidebar${className ? ' ' + className : ''}`} style={{ width: 260, background: '#1a2332', color: '#c8d1da', display: 'flex', flexDirection: 'column', overflow: 'hidden', flexShrink: 0 }}>
 
       {/* Brand */}
-      <div style={{ padding: '18px 20px 16px', borderBottom: '1px solid rgba(255,255,255,0.06)' }}>
-        <div style={{ fontWeight: 800, fontSize: 16, color: '#fff', letterSpacing: '-0.4px', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontSize: 20 }}>💬</span>
-          ChatApp
+      <div style={{ padding: '18px 20px 14px', borderBottom: '1px solid rgba(255,255,255,0.06)', display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+        <div>
+          <div style={{ fontWeight: 800, fontSize: 16, color: '#fff', letterSpacing: '-0.4px', display: 'flex', alignItems: 'center', gap: 8 }}>
+            <span style={{ fontSize: 20 }}>💬</span>
+            ChatApp
+          </div>
+          <div style={{ fontSize: 12, color: '#5a6980', marginTop: 2 }}>Real-time messaging</div>
         </div>
-        <div style={{ fontSize: 12, color: '#5a6980', marginTop: 2 }}>Real-time messaging</div>
+        {/* Dark mode toggle */}
+        <button
+          onClick={onToggleDark}
+          title={darkMode ? 'Yorug\' rejim' : 'Qorong\'u rejim'}
+          style={{ background: 'rgba(255,255,255,0.07)', border: 'none', borderRadius: 8, padding: '6px 8px', cursor: 'pointer', fontSize: 16, color: '#9bb0cc', transition: 'background 0.15s' }}
+          onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.14)'}
+          onMouseLeave={e => e.currentTarget.style.background = 'rgba(255,255,255,0.07)'}
+        >
+          {darkMode ? '☀️' : '🌙'}
+        </button>
       </div>
 
       <div style={{ flex: 1, overflowY: 'auto', padding: '10px 0 16px' }}>
@@ -75,7 +97,7 @@ export default function Sidebar({ rooms, users, activeChat, unread, username, on
                 value={newRoom}
                 onChange={e => setNewRoom(e.target.value)}
                 onKeyDown={e => e.key === 'Escape' && (setShowInput(false), setNewRoom(''))}
-                onBlur={() => { if (!newRoom.trim()) { setShowInput(false); } }}
+                onBlur={() => { if (!newRoom.trim()) setShowInput(false); }}
                 placeholder="kanal-nomi"
                 style={{
                   width: '100%', padding: '7px 12px',
@@ -130,6 +152,7 @@ export default function Sidebar({ rooms, users, activeChat, unread, username, on
             const isMe   = u.username === username;
             const count  = !isMe ? (unread[key] ?? 0) : 0;
             const hov    = hoveredRow === key;
+            const stColor = STATUS_COLORS[u.status ?? 'online'];
             return (
               <div
                 key={i}
@@ -147,7 +170,7 @@ export default function Sidebar({ rooms, users, activeChat, unread, username, on
                   <Avatar name={u.username} color={u.color} size={30} />
                   <span style={{
                     position: 'absolute', bottom: -1, right: -1,
-                    width: 10, height: 10, background: '#3eba78',
+                    width: 10, height: 10, background: stColor,
                     border: '2px solid #1a2332', borderRadius: '50%',
                   }} />
                 </div>
@@ -161,17 +184,52 @@ export default function Sidebar({ rooms, users, activeChat, unread, username, on
         </div>
       </div>
 
-      {/* Bottom: current user + logout */}
-      <div style={{ padding: '10px 14px', borderTop: '1px solid rgba(255,255,255,0.06)', background: '#141d28', display: 'flex', alignItems: 'center', gap: 10 }}>
-        {users.find(u => u.username === username) && (
-          <>
-            <div style={{ position: 'relative', flexShrink: 0 }}>
-              <Avatar name={username} color={users.find(u => u.username === username)?.color ?? '#555'} size={32} />
-              <span style={{ position: 'absolute', bottom: -1, right: -1, width: 10, height: 10, background: '#3eba78', border: '2px solid #141d28', borderRadius: '50%' }} />
+      {/* Bottom: user info + status + logout */}
+      <div style={{ padding: '10px 14px', borderTop: '1px solid rgba(255,255,255,0.06)', background: '#141d28', position: 'relative' }}>
+        {showStatus && (
+          <div style={{
+            position: 'absolute', bottom: '100%', left: 14, right: 14, marginBottom: 6,
+            background: '#1a2332', border: '1px solid rgba(255,255,255,0.12)',
+            borderRadius: 10, overflow: 'hidden', boxShadow: '0 -4px 16px rgba(0,0,0,0.3)',
+          }}>
+            {Object.entries(STATUS_LABELS).map(([key, lbl]) => (
+              <button
+                key={key}
+                onClick={() => { onSetStatus(key); setShowStatus(false); }}
+                style={{
+                  display: 'flex', alignItems: 'center', gap: 8, width: '100%',
+                  padding: '9px 14px', background: currentStatus === key ? 'rgba(255,255,255,0.08)' : 'none',
+                  border: 'none', cursor: 'pointer', color: '#c8d1da', fontSize: 13, textAlign: 'left',
+                  transition: 'background 0.1s',
+                }}
+                onMouseEnter={e => e.currentTarget.style.background = 'rgba(255,255,255,0.1)'}
+                onMouseLeave={e => e.currentTarget.style.background = currentStatus === key ? 'rgba(255,255,255,0.08)' : 'none'}
+              >
+                <span style={{ width: 10, height: 10, borderRadius: '50%', background: STATUS_COLORS[key], display: 'inline-block', flexShrink: 0 }} />
+                {lbl}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {myUser && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div
+              style={{ position: 'relative', flexShrink: 0, cursor: 'pointer' }}
+              onClick={() => setShowStatus(s => !s)}
+              title="Status o'zgartirish"
+            >
+              <Avatar name={username} color={myUser.color ?? '#555'} size={32} />
+              <span style={{ position: 'absolute', bottom: -1, right: -1, width: 10, height: 10, background: STATUS_COLORS[currentStatus ?? 'online'], border: '2px solid #141d28', borderRadius: '50%' }} />
             </div>
             <div style={{ flex: 1, minWidth: 0 }}>
               <div style={{ fontSize: 13, fontWeight: 600, color: '#fff', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{username}</div>
-              <div style={{ fontSize: 11, color: '#3eba78' }}>● Online</div>
+              <div
+                style={{ fontSize: 11, color: STATUS_COLORS[currentStatus ?? 'online'], cursor: 'pointer' }}
+                onClick={() => setShowStatus(s => !s)}
+              >
+                ● {STATUS_LABELS[currentStatus ?? 'online']}
+              </div>
             </div>
             <button
               onClick={onLogout}
@@ -182,7 +240,7 @@ export default function Sidebar({ rooms, users, activeChat, unread, username, on
             >
               ⏻
             </button>
-          </>
+          </div>
         )}
       </div>
     </div>

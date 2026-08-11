@@ -30,7 +30,7 @@ function JoinScreen({ onJoin, error, loading }) {
       <form onSubmit={submit} style={{
         background: '#fff', padding: '44px 40px', borderRadius: 20,
         boxShadow: '0 24px 64px rgba(0,0,0,0.3)', display: 'flex',
-        flexDirection: 'column', gap: 16, width: 380,
+        flexDirection: 'column', gap: 16, width: '100%', maxWidth: 380, margin: '0 16px',
       }}>
         <div style={{ textAlign: 'center', marginBottom: 8 }}>
           <div style={{ fontSize: 48, marginBottom: 10 }}>💬</div>
@@ -111,29 +111,49 @@ function LoadingScreen() {
 
 // ── Asosiy App ─────────────────────────────────────────────────────
 export default function App() {
-  const [joined, setJoined]       = useState(false);
+  const [joined, setJoined]         = useState(false);
   const [connecting, setConnecting] = useState(false);
-  const [authError, setAuthError] = useState('');
-  const [username, setUsername]   = useState('');
-  const [users, setUsers]         = useState([]);
-  const [rooms, setRooms]         = useState(['general', 'random']);
-  const [messages, setMessages]   = useState({});
-  const [unread, setUnread]       = useState({});
+  const [authError, setAuthError]   = useState('');
+  const [username, setUsername]     = useState('');
+  const [users, setUsers]           = useState([]);
+  const [rooms, setRooms]           = useState(['general', 'random']);
+  const [messages, setMessages]     = useState({});
+  const [unread, setUnread]         = useState({});
   const [activeChat, setActiveChat] = useState('room:general');
-  const [typingMap, setTypingMap] = useState({});
+  const [typingMap, setTypingMap]   = useState({});
+  const [darkMode, setDarkMode]     = useState(() => localStorage.getItem('chat_dark') === '1');
+  const [status, setStatus]         = useState('online');
+  const [sidebarOpen, setSidebar]   = useState(false);
 
   const activeChatRef = useRef('room:general');
   const usernameRef   = useRef('');
+
+  // Apply dark mode class
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', darkMode);
+    localStorage.setItem('chat_dark', darkMode ? '1' : '0');
+  }, [darkMode]);
 
   const addMsg = useCallback((key, msg) => {
     setMessages(prev => ({ ...prev, [key]: [...(prev[key] ?? []), msg] }));
     if (activeChatRef.current !== key) {
       setUnread(prev => ({ ...prev, [key]: (prev[key] ?? 0) + 1 }));
+      // Browser notification
+      if (document.hidden && Notification.permission === 'granted') {
+        const sender = msg.username ?? msg.from ?? 'Yangi xabar';
+        new Notification(sender, { body: msg.text, icon: '/favicon.ico' });
+      }
     }
   }, []);
 
+  // Request notification permission on join
+  const requestNotif = () => {
+    if ('Notification' in window && Notification.permission === 'default') {
+      Notification.requestPermission();
+    }
+  };
+
   useEffect(() => {
-    // Token mavjud bo'lsa avtomatik ulanish
     const token = localStorage.getItem('chat_token');
     if (token) {
       setConnecting(true);
@@ -141,12 +161,8 @@ export default function App() {
       socket.connect();
     }
 
-    // Yangi token (ro'yxatdan o'tish / kirish)
-    socket.on('new_token', (tok) => {
-      localStorage.setItem('chat_token', tok);
-    });
+    socket.on('new_token', (tok) => localStorage.setItem('chat_token', tok));
 
-    // Auth xatosi
     socket.on('connect_error', (err) => {
       setConnecting(false);
       if (['AUTH_EXPIRED', 'AUTH_REQUIRED', 'AUTH_FAILED'].includes(err.message)) {
@@ -157,7 +173,6 @@ export default function App() {
       }
     });
 
-    // Muvaffaqiyatli ulanish — init ma'lumotlari
     socket.on('init', ({ username: u, myColor, rooms: r, history, users: ul }) => {
       setConnecting(false);
       setAuthError('');
@@ -167,10 +182,10 @@ export default function App() {
       setMessages({ 'room:general': history });
       setUsers(ul);
       setJoined(true);
+      requestNotif();
     });
 
     socket.on('users', setUsers);
-
     socket.on('message', (msg) => addMsg(`room:${msg.room}`, msg));
 
     socket.on('room_history', ({ room, messages: msgs }) =>
@@ -184,7 +199,7 @@ export default function App() {
     socket.on('room_created_ack', (id) => switchChat(`room:${id}`));
 
     socket.on('private_message', (msg) => {
-      const me = usernameRef.current;
+      const me      = usernameRef.current;
       const partner = msg.from === me ? msg.to : msg.from;
       addMsg(`dm:${partner}`, msg);
     });
@@ -213,10 +228,27 @@ export default function App() {
       }));
     });
 
+    socket.on('message_updated', (msg) => {
+      const key = `room:${msg.room}`;
+      setMessages(prev => ({
+        ...prev,
+        [key]: (prev[key] ?? []).map(m => m.id === msg.id ? { ...m, text: msg.text, edited: true } : m),
+      }));
+    });
+
+    socket.on('message_deleted', ({ msgId, room }) => {
+      const key = `room:${room}`;
+      setMessages(prev => ({
+        ...prev,
+        [key]: (prev[key] ?? []).map(m => m.id === msgId ? { ...m, deleted: true } : m),
+      }));
+    });
+
     return () => {
       ['new_token','connect_error','init','users','message','room_history','room_created',
        'room_created_ack','private_message','dm_history','typing','dm_typing',
-       'dm_stopped_typing','reaction_update'].forEach(e => socket.off(e));
+       'dm_stopped_typing','reaction_update','message_updated','message_deleted',
+      ].forEach(e => socket.off(e));
     };
   }, [addMsg]);
 
@@ -224,6 +256,7 @@ export default function App() {
     activeChatRef.current = key;
     setActiveChat(key);
     setUnread(prev => ({ ...prev, [key]: 0 }));
+    setSidebar(false);
     if (key.startsWith('room:')) socket.emit('join_room', key.slice(5));
     else socket.emit('get_dm_history', key.slice(3));
   };
@@ -251,14 +284,30 @@ export default function App() {
     setAuthError('');
   };
 
-  const handleSend = (text) => {
-    if (activeChat.startsWith('room:')) socket.emit('message', { room: activeChat.slice(5), text });
-    else socket.emit('private_message', { to: activeChat.slice(3), text });
+  const handleSend = (text, replyTo) => {
+    if (activeChat.startsWith('room:')) {
+      socket.emit('message', { room: activeChat.slice(5), text, replyTo: replyTo ?? null });
+    } else {
+      socket.emit('private_message', { to: activeChat.slice(3), text });
+    }
   };
 
   const handleReact = ({ msgId, emoji }) => {
     if (!activeChat.startsWith('room:')) return;
     socket.emit('react', { msgId, room: activeChat.slice(5), emoji });
+  };
+
+  const handleEdit = ({ msgId, room, text }) => {
+    socket.emit('edit_message', { msgId, room, text });
+  };
+
+  const handleDelete = ({ msgId, room }) => {
+    socket.emit('delete_message', { msgId, room });
+  };
+
+  const handleSetStatus = (s) => {
+    setStatus(s);
+    socket.emit('set_status', s);
   };
 
   const handleTypingStart = () => {
@@ -278,18 +327,34 @@ export default function App() {
   );
 
   return (
-    <div style={{ height: '100vh', display: 'flex', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
+    <div style={{ height: '100vh', display: 'flex', fontFamily: 'system-ui, -apple-system, sans-serif', overflow: 'hidden', position: 'relative' }}>
+
+      {/* Mobile overlay */}
+      {sidebarOpen && (
+        <div
+          className="sidebar-overlay"
+          onClick={() => setSidebar(false)}
+          style={{ display: 'block' }}
+        />
+      )}
+
       <Sidebar
         rooms={rooms}
         users={users}
         activeChat={activeChat}
         unread={unread}
         username={username}
+        darkMode={darkMode}
+        onToggleDark={() => setDarkMode(d => !d)}
+        currentStatus={status}
         onSelectRoom={(id) => switchChat(`room:${id}`)}
         onSelectUser={(u) => { if (u !== username) switchChat(`dm:${u}`); }}
         onCreateRoom={(name) => socket.emit('create_room', name)}
         onLogout={handleLogout}
+        onSetStatus={handleSetStatus}
+        className={sidebarOpen ? 'open' : ''}
       />
+
       <ChatArea
         activeChat={activeChat}
         messages={messages[activeChat] ?? []}
@@ -297,8 +362,11 @@ export default function App() {
         typing={typingMap[activeChat] ?? []}
         onSend={handleSend}
         onReact={handleReact}
+        onEdit={handleEdit}
+        onDelete={handleDelete}
         onTypingStart={handleTypingStart}
         onTypingStop={handleTypingStop}
+        onOpenSidebar={() => setSidebar(true)}
       />
     </div>
   );

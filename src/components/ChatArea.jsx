@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import Message from './Message';
+import SearchModal from './SearchModal';
 
 const QUICK_EMOJIS = ['😀', '😂', '❤️', '👍', '🔥', '🎉', '👏', '😍'];
 
@@ -9,61 +10,108 @@ const SendIcon = () => (
   </svg>
 );
 
-export default function ChatArea({ activeChat, messages, username, typing, onSend, onReact, onTypingStart, onTypingStop }) {
+export default function ChatArea({
+  activeChat, messages, username, typing,
+  onSend, onReact, onTypingStart, onTypingStop,
+  onEdit, onDelete, onOpenSidebar,
+}) {
   const [text, setText]           = useState('');
   const [showEmoji, setShowEmoji] = useState(false);
-  const bottomRef = useRef(null);
-  const inputRef  = useRef(null);
-  const timerRef  = useRef(null);
+  const [showSearch, setSearch]   = useState(false);
+  const [replyTo, setReplyTo]     = useState(null);
+  const [showFab, setFab]         = useState(false);
+  const [atUsers, setAtUsers]     = useState([]);
+
+  const bottomRef  = useRef(null);
+  const inputRef   = useRef(null);
+  const timerRef   = useRef(null);
+  const scrollRef  = useRef(null);
 
   const isRoom   = activeChat.startsWith('room:');
   const chatName = isRoom ? activeChat.slice(5) : activeChat.slice(3);
 
+  // Scroll to bottom on new messages
   useEffect(() => {
-    bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    if (near) bottomRef.current?.scrollIntoView({ behavior: 'smooth' });
+    else setFab(true);
   }, [messages]);
 
+  // Scroll FAB visibility
+  const handleScroll = () => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const near = el.scrollHeight - el.scrollTop - el.clientHeight < 120;
+    setFab(!near);
+  };
+
+  // Reset on chat switch
   useEffect(() => {
     setText('');
     setShowEmoji(false);
+    setReplyTo(null);
+    setFab(false);
     clearTimeout(timerRef.current);
     inputRef.current?.focus();
+    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'instant' }), 50);
   }, [activeChat]);
 
   const handleChange = (e) => {
-    setText(e.target.value);
+    const val = e.target.value;
+    setText(val);
     onTypingStart();
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(onTypingStop, 1500);
+
+    // @mention detection — basic, just demo
+    const atMatch = val.match(/@(\w*)$/);
+    setAtUsers(atMatch ? [atMatch[1]] : []);
   };
 
   const handleSubmit = (e) => {
-    e.preventDefault();
+    e?.preventDefault();
     if (!text.trim()) return;
-    onSend(text.trim());
+    onSend(text.trim(), replyTo);
     setText('');
+    setReplyTo(null);
+    setAtUsers([]);
     clearTimeout(timerRef.current);
     onTypingStop();
     inputRef.current?.focus();
+    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior: 'smooth' }), 80);
   };
 
   const handleKeyDown = (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) { handleSubmit(e); }
-    if (e.key === 'Escape') setShowEmoji(false);
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSubmit(); }
+    if (e.key === 'Escape') { setShowEmoji(false); setReplyTo(null); }
   };
 
   const typers = typing.filter(u => u !== username);
-  const canSend = text.trim().length > 0;
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', overflow: 'hidden', minWidth: 0, position: 'relative' }}>
 
       {/* ── Header ── */}
       <div style={{
-        padding: '0 20px', height: 56, display: 'flex', alignItems: 'center', gap: 12,
-        background: '#fff', borderBottom: '1px solid #ebebeb', flexShrink: 0,
-        boxShadow: '0 1px 4px rgba(0,0,0,0.04)',
+        padding: '0 16px', height: 56,
+        display: 'flex', alignItems: 'center', gap: 10,
+        background: 'var(--bg-header)', borderBottom: '1px solid var(--border-color)',
+        flexShrink: 0, boxShadow: 'var(--shadow-header)',
       }}>
+        {/* Mobile menu button */}
+        <button
+          onClick={onOpenSidebar}
+          className="mobile-menu-btn"
+          style={{
+            background: 'none', border: 'none', cursor: 'pointer',
+            fontSize: 22, color: 'var(--text-secondary)', padding: '4px 6px', borderRadius: 6,
+          }}
+        >
+          ☰
+        </button>
+
         <div style={{
           width: 36, height: 36, borderRadius: '50%',
           background: isRoom ? '#e8f0fe' : '#fff3e0',
@@ -72,35 +120,61 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
         }}>
           {isRoom ? '#' : '👤'}
         </div>
-        <div>
-          <div style={{ fontWeight: 700, fontSize: 15, color: '#111', lineHeight: 1.2 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div className="chat-header-title" style={{ fontWeight: 700, fontSize: 15, color: 'var(--text-primary)', lineHeight: 1.2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
             {isRoom ? `# ${chatName}` : chatName}
           </div>
-          <div style={{ fontSize: 12, color: '#aaa', marginTop: 1 }}>
-            {isRoom ? 'Umumiy kanal' : 'Shaxsiy xabar'}
+          <div style={{ fontSize: 12, color: 'var(--text-secondary)', marginTop: 1 }}>
+            {isRoom ? 'Kanal' : 'Shaxsiy xabar'}
           </div>
         </div>
+
+        {/* Search button */}
+        <button
+          onClick={() => setSearch(true)}
+          title="Qidirish"
+          style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-secondary)', padding: '6px', borderRadius: 8, transition: 'background 0.12s' }}
+          onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-chat)'}
+          onMouseLeave={e => e.currentTarget.style.background = 'none'}
+        >
+          🔍
+        </button>
       </div>
 
       {/* ── Messages area ── */}
       <div
-        style={{ flex: 1, overflowY: 'auto', padding: '12px 20px 8px', background: '#f0f2f5' }}
+        ref={scrollRef}
+        onScroll={handleScroll}
+        style={{ flex: 1, overflowY: 'auto', padding: '12px 20px 8px', background: 'var(--bg-chat)', position: 'relative' }}
         onClick={() => setShowEmoji(false)}
       >
         {messages.length === 0 && (
-          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, color: '#aaa' }}>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', height: '100%', gap: 10, color: 'var(--text-secondary)' }}>
             <div style={{ fontSize: 44 }}>{isRoom ? '💬' : '👋'}</div>
-            <div style={{ fontSize: 15, fontWeight: 600, color: '#999' }}>
+            <div style={{ fontSize: 15, fontWeight: 600, color: 'var(--text-secondary)' }}>
               {isRoom ? `#${chatName} kanaliga xush kelibsiz!` : `${chatName} bilan suhbat`}
             </div>
-            <div style={{ fontSize: 13, color: '#bbb' }}>Birinchi xabarni yuboring</div>
+            <div style={{ fontSize: 13, color: 'var(--text-secondary)', opacity: 0.7 }}>Birinchi xabarni yuboring</div>
           </div>
         )}
 
-        {messages.map((msg, i) => {
-          const prev   = messages[i - 1];
-          const sender = m => m.username ?? m.from;
-          const grouped = prev && prev.type !== 'system' && msg.type !== 'system' && sender(prev) === sender(msg);
+        {/* Date separators + messages */}
+        {renderWithDateSeps(messages).map((item, i) => {
+          if (item._sep) {
+            return (
+              <div key={`sep-${i}`} style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '18px 0 10px' }}>
+                <div style={{ flex: 1, height: 1, background: 'var(--border-color)' }} />
+                <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontWeight: 600, padding: '2px 10px', background: 'var(--bg-chat)', borderRadius: 10, border: '1px solid var(--border-color)' }}>
+                  {item.label}
+                </span>
+                <div style={{ flex: 1, height: 1, background: 'var(--border-color)' }} />
+              </div>
+            );
+          }
+          const msg     = item;
+          const prev    = messages[i > 0 ? i - 1 : 0];
+          const sender  = m => m.username ?? m.from;
+          const grouped = prev !== msg && prev?.type !== 'system' && msg.type !== 'system' && sender(prev) === sender(msg);
           return (
             <Message
               key={msg.id ?? i}
@@ -110,17 +184,39 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
               grouped={grouped}
               showReactions={isRoom}
               onReact={isRoom ? emoji => onReact({ msgId: msg.id, emoji }) : null}
+              onEdit={newText => onEdit({ msgId: msg.id, room: chatName, text: newText })}
+              onDelete={() => onDelete({ msgId: msg.id, room: chatName })}
+              onReply={setReplyTo}
             />
           );
         })}
         <div ref={bottomRef} />
       </div>
 
+      {/* ── Scroll FAB ── */}
+      {showFab && (
+        <button
+          onClick={() => { bottomRef.current?.scrollIntoView({ behavior: 'smooth' }); setFab(false); }}
+          style={{
+            position: 'absolute', bottom: 90, right: 28,
+            width: 38, height: 38, borderRadius: '50%',
+            background: '#0084ff', color: '#fff', border: 'none',
+            boxShadow: '0 4px 14px rgba(0,132,255,0.4)',
+            cursor: 'pointer', fontSize: 18, display: 'flex', alignItems: 'center', justifyContent: 'center',
+            zIndex: 20, transition: 'transform 0.2s',
+          }}
+          onMouseEnter={e => e.currentTarget.style.transform = 'scale(1.1)'}
+          onMouseLeave={e => e.currentTarget.style.transform = 'scale(1)'}
+        >
+          ↓
+        </button>
+      )}
+
       {/* ── Typing indicator ── */}
       <div style={{
-        height: 28, padding: '0 20px',
+        height: 26, padding: '0 20px',
         display: 'flex', alignItems: 'center', gap: 8,
-        background: '#f0f2f5', flexShrink: 0,
+        background: 'var(--bg-chat)', flexShrink: 0,
       }}>
         {typers.length > 0 && (
           <>
@@ -129,7 +225,7 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
               <span className="typing-dot" />
               <span className="typing-dot" />
             </div>
-            <span style={{ fontSize: 12, color: '#888', fontStyle: 'italic' }}>
+            <span style={{ fontSize: 12, color: 'var(--text-secondary)', fontStyle: 'italic' }}>
               {typers.length === 1
                 ? `${typers[0]} yozmoqda...`
                 : `${typers[0]} va ${typers.length - 1} kishi yozmoqda...`}
@@ -138,11 +234,35 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
         )}
       </div>
 
+      {/* ── Reply bar ── */}
+      {replyTo && (
+        <div className="reply-bar" style={{
+          padding: '8px 16px', background: 'var(--bg-input-bar)',
+          borderTop: '1px solid var(--border-color)',
+          display: 'flex', alignItems: 'center', gap: 10, flexShrink: 0,
+        }}>
+          <div style={{ flex: 1, borderLeft: `3px solid ${replyTo.color ?? '#0084ff'}`, paddingLeft: 10 }}>
+            <div style={{ fontSize: 11, fontWeight: 700, color: replyTo.color ?? '#0084ff' }}>
+              ↩ {replyTo.username} ga javob
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {replyTo.text}
+            </div>
+          </div>
+          <button
+            onClick={() => setReplyTo(null)}
+            style={{ background: 'none', border: 'none', cursor: 'pointer', fontSize: 18, color: 'var(--text-secondary)' }}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       {/* ── Input bar ── */}
       <div style={{
         padding: '10px 16px 12px',
-        background: '#fff',
-        borderTop: '1px solid #ebebeb',
+        background: 'var(--bg-input-bar)',
+        borderTop: replyTo ? 'none' : '1px solid var(--border-color)',
         flexShrink: 0,
       }}>
         <form onSubmit={handleSubmit} style={{ display: 'flex', gap: 10, alignItems: 'flex-end' }}>
@@ -154,7 +274,7 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
               onClick={e => { e.stopPropagation(); setShowEmoji(s => !s); }}
               style={{
                 width: 38, height: 38, borderRadius: '50%', border: 'none',
-                background: showEmoji ? '#e8f0fe' : '#f0f2f5',
+                background: showEmoji ? '#e8f0fe' : 'var(--bg-chat)',
                 cursor: 'pointer', fontSize: 20, display: 'flex', alignItems: 'center', justifyContent: 'center',
                 flexShrink: 0, transition: 'background 0.15s',
               }}
@@ -162,12 +282,11 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
               😊
             </button>
 
-            {/* Emoji picker */}
             {showEmoji && (
               <div
                 style={{
-                  position: 'absolute', bottom: 46, left: 0, background: '#fff',
-                  border: '1px solid #e8e8e8', borderRadius: 16, padding: '10px 12px',
+                  position: 'absolute', bottom: 46, left: 0, background: 'var(--bg-header)',
+                  border: '1px solid var(--border-color)', borderRadius: 16, padding: '10px 12px',
                   display: 'flex', flexWrap: 'wrap', gap: 4, width: 220,
                   boxShadow: '0 8px 32px rgba(0,0,0,0.14)', zIndex: 30,
                 }}
@@ -179,7 +298,7 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
                     type="button"
                     onClick={() => { setText(t => t + em); setShowEmoji(false); inputRef.current?.focus(); }}
                     style={{ background: 'none', border: 'none', fontSize: 26, cursor: 'pointer', padding: '4px 6px', borderRadius: 8, lineHeight: 1 }}
-                    onMouseEnter={e => e.currentTarget.style.background = '#f0f2f5'}
+                    onMouseEnter={e => e.currentTarget.style.background = 'var(--bg-chat)'}
                     onMouseLeave={e => e.currentTarget.style.background = 'none'}
                   >
                     {em}
@@ -199,29 +318,62 @@ export default function ChatArea({ activeChat, messages, username, typing, onSen
             placeholder={isRoom ? `#${chatName} ga yozing...` : `${chatName} ga yozing...`}
             style={{
               flex: 1, padding: '10px 16px', borderRadius: 22,
-              border: '1.5px solid #e8e8e8', fontSize: 14, outline: 'none',
-              background: '#f7f8fa', transition: 'border-color 0.15s, background 0.15s',
-              lineHeight: 1.4,
+              border: '1.5px solid var(--border-color)', fontSize: 14, outline: 'none',
+              background: 'var(--bg-input)', color: 'var(--text-primary)',
+              transition: 'border-color 0.15s, background 0.15s', lineHeight: 1.4,
             }}
           />
 
           {/* Send button */}
           <button
             type="submit"
-            disabled={!canSend}
+            disabled={!text.trim()}
             style={{
               width: 42, height: 42, borderRadius: '50%', border: 'none', flexShrink: 0,
-              background: canSend ? '#0084ff' : '#d8e0eb',
-              color: '#fff', cursor: canSend ? 'pointer' : 'default',
+              background: text.trim() ? '#0084ff' : 'var(--border-color)',
+              color: '#fff', cursor: text.trim() ? 'pointer' : 'default',
               display: 'flex', alignItems: 'center', justifyContent: 'center',
               transition: 'background 0.2s, transform 0.1s',
-              transform: canSend ? 'scale(1)' : 'scale(0.95)',
+              transform: text.trim() ? 'scale(1)' : 'scale(0.95)',
             }}
           >
             <SendIcon />
           </button>
         </form>
       </div>
+
+      {showSearch && (
+        <SearchModal
+          onClose={() => setSearch(false)}
+          onJumpRoom={(room) => { /* handled in App */ }}
+        />
+      )}
     </div>
   );
+}
+
+// Groups messages by date and inserts separator objects
+function renderWithDateSeps(messages) {
+  const result = [];
+  let lastDate = null;
+  messages.forEach(msg => {
+    const d = msg._date ?? (msg.createdAt ? new Date(msg.createdAt).toDateString() : null);
+    if (d && d !== lastDate) {
+      lastDate = d;
+      result.push({ _sep: true, label: formatDate(d) });
+    }
+    result.push(msg);
+  });
+  return result;
+}
+
+function formatDate(dateStr) {
+  if (!dateStr) return '';
+  const d     = new Date(dateStr);
+  const today = new Date();
+  const diff  = Math.floor((today - d) / 86400000);
+  if (isNaN(diff)) return dateStr;
+  if (diff === 0) return 'Bugun';
+  if (diff === 1) return 'Kecha';
+  return d.toLocaleDateString('uz-UZ', { day: 'numeric', month: 'long', year: 'numeric' });
 }
